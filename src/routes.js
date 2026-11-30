@@ -3,6 +3,7 @@ const db = require('./db');
 const config = require('./config');
 const orders = require('./orders');
 const live = require('./live');
+const ice = require('./ice');
 const auth = require('./auth');
 const storage = require('./storage');
 
@@ -23,12 +24,13 @@ const publicProduct = (p) => ({
 /* ---------- shop ---------- */
 
 router.get('/config', wrap(async (req, res) => {
-  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
-  if (config.turn) iceServers.push(config.turn);
-  res.json({
-    storeName: config.storeName, currency: config.currency,
-    uploadMode: storage.mode, iceServers, settings: await db.getSettings(),
-  });
+  res.json({ storeName: config.storeName, currency: config.currency, uploadMode: storage.mode, settings: await db.getSettings() });
+}));
+
+// Fetched right before a live video connection, so relay passwords stay fresh.
+router.get('/live/ice', wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await ice.iceServers());
 }));
 
 router.get('/products', wrap(async (req, res) => {
@@ -114,6 +116,7 @@ admin.get('/summary', wrap(async (req, res) => {
   res.json({
     orders: sales.orders, revenue: Number(sales.revenue), weekRevenue: Number(week.revenue),
     newOrders: counts.new_orders, toDeliver: counts.to_deliver, lowStock, products, recent, uploadMode: storage.mode,
+    relayReady: (await ice.iceServers()).relay,
   });
 }));
 

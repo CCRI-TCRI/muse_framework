@@ -32,6 +32,12 @@ module.exports = {
   sessionSecret,
   databaseUrl: env.DATABASE_URL || env.POSTGRES_URL || '',
   blobToken: env.BLOB_READ_WRITE_TOKEN || '',
+  // Relay for live video when two phones can't connect directly (common on
+  // mobile data). Cloudflare is preferred; Metered or any TURN server also work.
+  cloudflareTurn: env.CLOUDFLARE_TURN_KEY_ID && env.CLOUDFLARE_TURN_API_TOKEN
+    ? { keyId: env.CLOUDFLARE_TURN_KEY_ID.trim(), token: env.CLOUDFLARE_TURN_API_TOKEN.trim() } : null,
+  meteredTurn: env.METERED_TURN_API_KEY && env.METERED_TURN_DOMAIN
+    ? { apiKey: env.METERED_TURN_API_KEY.trim(), domain: env.METERED_TURN_DOMAIN.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '') } : null,
   turn: env.TURN_URL
     ? { urls: env.TURN_URL, username: env.TURN_USERNAME || '', credential: env.TURN_CREDENTIAL || '' }
     : null,

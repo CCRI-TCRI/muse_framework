@@ -32,18 +32,8 @@
   let myName = '';
   try { myName = localStorage.getItem('store-chat-name') || ''; } catch {}
 
-  // Waits until the browser has found its network routes, so the whole answer
-  // goes in one message instead of many small ones.
-  function gathered(conn) {
-    if (conn.iceGatheringState === 'complete') return Promise.resolve();
-    return new Promise((resolve) => {
-      const done = () => { if (conn.iceGatheringState === 'complete') { conn.removeEventListener('icegatheringstatechange', done); resolve(); } };
-      conn.addEventListener('icegatheringstatechange', done);
-      setTimeout(resolve, 2500);
-    });
-  }
-
   function dropVideo() {
+    clearTimeout(watchdog);
     if (pc) { pc.close(); pc = null; }
     video.srcObject = null;
     video.classList.add('hidden');
@@ -63,24 +53,65 @@
     joinedAt = Date.now();
   }
 
+  // Fresh connection helpers (including the relay) from the server.
+  let ice = null;
+  async function getIce() {
+    if (!ice || ice.at < Date.now() - 30 * 60e3) ice = { ...(await api('/live/ice')), at: Date.now() };
+    return ice;
+  }
+
+  let pending = [];      // routes that arrived before the offer was in place
+  let attempts = 0;
+  let watchdog = null;
+
+  function connecting(on, text) {
+    const el = $('lv-connecting');
+    el.classList.toggle('hidden', !on);
+    if (text) el.querySelector('span').textContent = text;
+  }
+
   async function answer(offer) {
     dropVideo();
-    pc = new RTCPeerConnection({ iceServers: cfg.iceServers });
+    const { iceServers } = await getIce();
+    pc = new RTCPeerConnection({ iceServers });
     const conn = pc;
+    pending = [];
+    attempts += 1;
+    connecting(true, attempts > 2 ? 'Your network is slow to reach the stream. Still trying...' : 'Connecting to the stream...');
     pc.ontrack = (e) => {
       video.srcObject = e.streams[0];
       video.classList.remove('hidden');
       video.play().catch(() => {});
       if (video.muted) $('unmute').classList.remove('hidden');
     };
+    // Send our network routes to the seller as we find them.
+    let answered = null;
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const candidate = e.candidate.toJSON ? e.candidate.toJSON() : e.candidate;
+      (answered || Promise.resolve()).then(() => api('/live/signal', { method: 'POST', body: { viewer: viewerId, data: { candidate } } })).catch(() => {});
+    };
     pc.onconnectionstatechange = () => {
+      if (conn !== pc) return;
+      if (conn.connectionState === 'connected') { attempts = 0; clearTimeout(watchdog); }
       if (conn.connectionState === 'failed') join().catch(() => {});
     };
     await pc.setRemoteDescription(offer);
+    for (const c of pending.splice(0)) await pc.addIceCandidate(c).catch(() => {});
     await pc.setLocalDescription(await pc.createAnswer());
-    await gathered(pc);
-    await api('/live/signal', { method: 'POST', body: { viewer: viewerId, data: { sdp: pc.localDescription } } });
+    answered = api('/live/signal', { method: 'POST', body: { viewer: viewerId, data: { sdp: pc.localDescription } } });
+    await answered;
+    // If no picture arrives, start over rather than sit on a black screen.
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => { if (conn === pc && conn.connectionState !== 'connected') join().catch(() => {}); }, 20000);
   }
+
+  async function addRoute(candidate) {
+    if (!pc || !pc.remoteDescription) { pending.push(candidate); return; }
+    await pc.addIceCandidate(candidate).catch(() => {});
+  }
+
+  video.addEventListener('playing', () => connecting(false));
 
   // The piece being worn. Tapping it brings up the buy card over the stream.
   function showPinned(p) {
@@ -136,14 +167,19 @@
           $('idle').querySelector('p').textContent = 'The stream has ended. Everything we showed is in the shop, and the next session will start here by itself.';
           $('log').innerHTML = '';
         }
-        wasLive = false; session = null; viewerId = null;
+        wasLive = false; session = null; viewerId = null; attempts = 0;
         dropVideo();
+        connecting(false);
       } else {
         wasLive = true;
         if (st.session !== session) { session = st.session; lastChat = 0; $('log').innerHTML = ''; await join(); }
         else if (r.rejoin || (viewerId && !video.srcObject && Date.now() - joinedAt > 15000)) await join();
         for (const m of r.chat) { addChat(m); lastChat = Math.max(lastChat, m.id); }
-        for (const s of r.signals) if (s.data?.sdp?.type === 'offer') await answer(s.data.sdp);
+        for (const s of r.signals) {
+          if (s.data?.sdp?.type === 'offer') await answer(s.data.sdp);
+          else if (s.data?.candidate) await addRoute(s.data.candidate);
+        }
+        if (!video.srcObject || video.readyState < 2) connecting(true);
         delay = video.srcObject ? 1500 : 700;
       }
     } catch (err) {

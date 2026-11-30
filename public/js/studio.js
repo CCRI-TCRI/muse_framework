@@ -199,18 +199,20 @@ document.addEventListener('admin:ready', async () => {
   });
 
   /* ----- viewers ----- */
-  function gathered(pc) {
-    if (pc.iceGatheringState === 'complete') return Promise.resolve();
-    return new Promise((resolve) => {
-      const done = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', done); resolve(); } };
-      pc.addEventListener('icegatheringstatechange', done);
-      setTimeout(resolve, 2500);
-    });
+
+  // Fresh connection helpers (including the relay) from the server.
+  let ice = null;
+  async function getIce() {
+    if (!ice || ice.at < Date.now() - 30 * 60e3) ice = { ...(await api('/live/ice')), at: Date.now() };
+    return ice;
   }
 
   async function offerTo(viewerId) {
     peers.get(viewerId)?.close();
-    const pc = new RTCPeerConnection({ iceServers: cfg.iceServers });
+    const { iceServers } = await getIce();
+    const pc = new RTCPeerConnection({ iceServers });
+    pc.pending = [];
+    pc.since = Date.now();
     peers.set(viewerId, pc);
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     // Cap quality per viewer so one upload connection can feed more people.
@@ -221,14 +223,49 @@ document.addEventListener('admin:ready', async () => {
       params.encodings[0].maxBitrate = 1_200_000;
       sender.setParameters(params).catch(() => {});
     }
+    // Network routes go to the viewer as they're found, after the offer itself.
+    let offered = null;
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const candidate = e.candidate.toJSON ? e.candidate.toJSON() : e.candidate;
+      (offered || Promise.resolve()).then(() => api('/admin/live/signal', { method: 'POST', body: { session, to: viewerId, data: { candidate } } })).catch(() => {});
+    };
     pc.onconnectionstatechange = () => {
       if (['failed', 'closed', 'disconnected'].includes(pc.connectionState) && peers.get(viewerId) === pc) {
         setTimeout(() => { if (pc.connectionState !== 'connected') { pc.close(); peers.delete(viewerId); } }, 5000);
       }
     };
     await pc.setLocalDescription(await pc.createOffer());
-    await gathered(pc);
-    await api('/admin/live/signal', { method: 'POST', body: { session, to: viewerId, data: { sdp: pc.localDescription } } });
+    offered = api('/admin/live/signal', { method: 'POST', body: { session, to: viewerId, data: { sdp: pc.localDescription } } });
+    await offered;
+  }
+
+  async function fromViewer(viewerId, data) {
+    const pc = peers.get(viewerId);
+    if (!pc) return;
+    if (data.sdp?.type === 'answer') {
+      await pc.setRemoteDescription(data.sdp);
+      for (const c of pc.pending.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+    } else if (data.candidate) {
+      if (pc.remoteDescription) await pc.addIceCandidate(data.candidate).catch(() => {});
+      else pc.pending.push(data.candidate);
+    }
+  }
+
+  // How many viewers are really getting the picture. If some have been stuck
+  // for a while, say so instead of leaving the seller broadcasting blind.
+  function receiving(watching) {
+    const list = [...peers.values()];
+    const ok = list.filter((pc) => pc.connectionState === 'connected').length;
+    const stuck = list.filter((pc) => pc.connectionState !== 'connected' && Date.now() - pc.since > 15000).length;
+    $('studio-count').title = `${ok} of ${watching} getting your video`;
+    if (stuck > 0) {
+      err(ice && !ice.relay
+        ? `${stuck} viewer${stuck > 1 ? 's' : ''} can't get your video. Their network needs the live video relay: set it up as shown in the README (Cloudflare, free).`
+        : `${stuck} viewer${stuck > 1 ? 's are' : ' is'} still connecting. Their network may be slow.`);
+    } else if (/can't get your video|still connecting/.test($('studio-error').textContent)) {
+      err('');
+    }
   }
 
   async function tick() {
@@ -237,10 +274,11 @@ document.addEventListener('admin:ready', async () => {
       const r = await api(`/admin/live/poll?${new URLSearchParams({ session, after: lastChat })}`);
       if (r.ended) { err('This stream was ended from another tab or device.'); wrapUp(); return; }
       $('studio-count').innerHTML = `${ICON.eye}<span>${r.viewers}</span>`;
+      receiving(r.viewers);
       for (const m of r.chat) { addChat(m); lastChat = Math.max(lastChat, m.id); }
       for (const s of r.signals) {
         if (s.type === 'join') offerTo(s.from).catch((e) => console.warn(e));
-        else if (s.data?.sdp?.type === 'answer') peers.get(s.from)?.setRemoteDescription(s.data.sdp).catch((e) => console.warn(e));
+        else if (s.data) fromViewer(s.from, s.data).catch((e) => console.warn(e));
       }
     } catch (e) {
       console.warn(e.message);
@@ -261,6 +299,7 @@ document.addEventListener('admin:ready', async () => {
     $('go-live').disabled = true;
     $('go-live').textContent = 'Starting...';
     goFullscreen();
+    getIce().catch(() => {});
     try {
       ({ session } = await api('/admin/live/start', { method: 'POST', body: { title: $('stream-title').value.trim() } }));
       lastChat = 0;

@@ -45,8 +45,11 @@ async function newChat(session, after) {
 }
 
 // Hands over (and deletes) the setup messages waiting for someone.
+// Oldest first: an offer must arrive before the network routes that follow it.
 async function takeSignals(session, toId) {
-  return db.query(`DELETE FROM live_signals WHERE session = $1 AND to_id = $2 RETURNING from_id, payload`, [session, toId]);
+  return db.query(`WITH taken AS (
+                     DELETE FROM live_signals WHERE session = $1 AND to_id = $2 RETURNING id, from_id, payload
+                   ) SELECT from_id, payload FROM taken ORDER BY id`, [session, toId]);
 }
 
 async function sendSignal(session, from, to, payload) {

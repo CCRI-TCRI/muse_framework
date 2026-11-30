@@ -162,6 +162,7 @@ const Admin = (() => {
 
     const tips = [];
     if (!Store.shopNumbers().length) tips.push('<li>Add your WhatsApp numbers in <button class="link" data-goto="settings">Shop settings</button> so customers can confirm orders.</li>');
+    if (!s.relayReady) tips.push('<li><b>Set up the live video relay.</b> Without it, viewers on mobile data often see "live" but no picture. It is free with Cloudflare: see the README, section "Live video relay".</li>');
     if (s.uploadMode === 'local') tips.push('<li>Photos are being saved on this computer. On Vercel, connect a Blob store so they are kept safely.</li>');
     if (products.length && products.every((p) => !p.images.length)) tips.push('<li>Add real photos to your products. They make the biggest difference.</li>');
     $('setup').innerHTML = `<div class="box-head"><h2>${tips.length ? 'To do' : 'All set'}</h2></div>${tips.length ? `<ul style="margin:0;padding-left:20px;display:grid;gap:8px;font-size:14px">${tips.join('')}</ul>` : '<p class="muted small" style="margin:0">Orders, photos and WhatsApp are all set up.</p>'}`;

@@ -1100,3 +1100,8 @@ body.live-page .site-header, body.live-page .announce, body.live-page .bottom-na
 .lv-count { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: #ff3b30; color: #fff; font-size: 10px; font-weight: 700; display: grid; place-items: center; }
 .lv-count:empty { display: none; }
 .lv:not(.is-live) .lv-say { opacity: .6; }
+/* "Connecting to the stream..." while the picture is on its way */
+.lv-connecting { position: absolute; z-index: 2; left: 50%; top: 42%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 99px; background: rgba(20, 20, 22, .55); border: 1px solid rgba(255, 255, 255, .18); color: #fff; font-size: 14px; font-weight: 500; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); max-width: calc(100% - 40px); text-align: center; }
+.lv:not(.is-live) .lv-connecting { display: none; }
+.lv-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); border-top-color: #fff; animation: lv-spin .8s linear infinite; flex: none; }
+@keyframes lv-spin { to { transform: rotate(360deg); } }

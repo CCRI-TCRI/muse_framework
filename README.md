@@ -59,8 +59,26 @@ Good to know:
 
 - The video goes straight from your device to each viewer, so your **upload speed** decides how many people can watch smoothly. Roughly 1.2 Mbps per viewer: a 20 Mbps upload handles about 15 people well. Viewers are capped at 60.
 - Keep the admin tab open and in front while you're live. Phones pause the camera when you switch apps, and the stream ends if the studio goes quiet for 45 seconds.
-- Some viewers on strict office or mobile networks may not get the video. If that happens a lot, sign up for a TURN relay (Metered, Twilio and Cloudflare all have one) and add `TURN_URL`, `TURN_USERNAME` and `TURN_CREDENTIAL`.
+- Viewers on mobile data need the live video relay to see you. See "Live video relay" below.
 - Video takes a few seconds to appear for each new viewer. That's the price of running without a dedicated streaming server. If you outgrow it, the next step is a streaming service such as Mux, LiveKit or Cloudflare Stream.
+
+## Live video relay (needed for viewers on mobile data)
+
+Live video goes straight from your phone to each viewer. On mobile data (MTN, Airtel and others) many phones share one internet address, and two phones like that usually cannot connect directly. The page then shows LIVE but no picture. A TURN relay fixes this by passing the video along when a direct link isn't possible. Cloudflare's relay is free for the first 1,000 GB each month, which is roughly 1,800 viewer-hours of live video.
+
+1. Create a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up). No website or domain is needed.
+2. In the left menu open **Realtime** (it may be called **Calls**), then **TURN Server**, and click **Create**. Give it a name such as `muhoozi-live`.
+3. Cloudflare shows a **Turn Token ID** and an **API Token**. Copy both now; the API token is shown only once.
+4. In Vercel open the `muse-wear` project, then **Settings > Environment Variables**, and add:
+   - `CLOUDFLARE_TURN_KEY_ID` = the Turn Token ID
+   - `CLOUDFLARE_TURN_API_TOKEN` = the API Token
+5. Redeploy (Deployments, the menu on the latest one, **Redeploy**).
+
+To check it worked, open `your-site/api/live/ice`: it should say `"relay":true`. The admin Overview also stops showing the relay reminder.
+
+Prefer Metered instead? Set `METERED_TURN_DOMAIN` (for example `yourname.metered.live`) and `METERED_TURN_API_KEY`. Any other TURN server works with `TURN_URL`, `TURN_USERNAME` and `TURN_CREDENTIAL`.
+
+While you're live, the viewer count in the studio shows how many viewers are actually receiving your video, and the studio warns you if anyone can't connect.
 
 ## Running it on your own computer
 
